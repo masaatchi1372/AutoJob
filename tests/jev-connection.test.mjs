@@ -120,6 +120,7 @@ class FakeExtension {
           });
         case 'debugger.attach':
           tab(params.tabId);
+          if (this.refuseAttach) throw Error(this.refuseAttach);
           this.attached.add(params.tabId);
           return reply({});
         case 'debugger.detach':
@@ -678,6 +679,134 @@ test('focusing a Jev tab selects it and raises its window through the tabs and w
   await jev.bringToFront({id: home, page: {bringToFront: async () => pageFront++}});
   assert.equal(pageFront, 0);
   assert.equal(extension.tabs.get(transport.targets.get(home).tabId).active, true);
+});
+
+// Chrome detaches the debugger, the way it does when another extension adds
+// its own frame to the page; the tab itself may stay open.
+async function detachedTab(t, {close = false, refuse = null} = {}) {
+  const fixture = await transportFixture(t);
+  const {extension, transport, call} = fixture;
+  await call({id: 1, method: 'Target.setAutoAttach', params: {autoAttach: true}});
+  const {targetId} = await transport.createWindow('https://jobs.example/apply');
+  const tabId = transport.targets.get(targetId).tabId;
+  transport.reattachTries = 3;
+  transport.reattachRetryDelay = 10;
+  const outcome = {destroyed: [], lost: [], reattached: []};
+  transport.onTargetDestroyed = (id) => outcome.destroyed.push(id);
+  transport.onTargetLost = (id, info) => outcome.lost.push([id, info]);
+  transport.onTargetReattached = (id) => outcome.reattached.push(id);
+  const detach = async () => {
+    extension.attached.delete(tabId);
+    if (close) extension.tabs.delete(tabId);
+    if (refuse) extension.refuseAttach = refuse;
+    extension.emit(extension.sockets.at(-1), {
+      event: 'debugger.detach',
+      tabId,
+      reason: 'target_closed',
+    });
+    for (let i = 0; i < 50 && !transport.reattaching.has(targetId); i++) await flush();
+    const run = transport.reattaching.get(targetId);
+    assert.ok(run, 'the detach starts a re-attach');
+    return run;
+  };
+  return {...fixture, targetId, tabId, outcome, detach};
+}
+
+test('a tab Chrome detaches while it stays open is attached again under the same target', async (t) => {
+  const {transport, forwarded, targetId, tabId, outcome, detach, extension} = await detachedTab(t);
+  assert.equal(await detach(), true);
+  assert.equal(transport.attached.has(targetId), true);
+  assert.equal(transport.owned.has(targetId), true);
+  assert.equal(extension.attached.has(tabId), true);
+  assert.equal(transport.reattaching.size, 0);
+  assert.deepEqual(outcome, {destroyed: [], lost: [], reattached: [targetId]});
+  // Playwright sees the old page end and the same target attach again.
+  const events = forwarded
+    .filter((m) => m.params?.targetId === targetId || m.params?.targetInfo?.targetId === targetId)
+    .map((m) => m.method)
+    .slice(-2);
+  assert.deepEqual(events, ['Target.detachedFromTarget', 'Target.attachedToTarget']);
+});
+
+test('a detached tab that is gone is forgotten as a closed tab, not a blocked one', async (t) => {
+  const {transport, targetId, outcome, detach} = await detachedTab(t, {close: true});
+  assert.equal(await detach(), false);
+  assert.equal(transport.owned.has(targetId), false);
+  assert.deepEqual(outcome.lost, [[targetId, {blocked: false}]]);
+  assert.deepEqual(outcome.reattached, []);
+});
+
+test('a tab Chrome refuses to debug again is reported as blocked', async (t) => {
+  const {transport, extension, targetId, outcome, detach} = await detachedTab(t, {
+    refuse: 'Cannot access a chrome-extension:// URL of different extension',
+  });
+  assert.equal(await detach(), false);
+  assert.equal(transport.owned.has(targetId), false);
+  assert.equal(outcome.lost.length, 1);
+  assert.equal(outcome.lost[0][1].blocked, true);
+  assert.match(outcome.lost[0][1].error, /different extension/);
+  const attempts = extension.commands.filter((c) => c.method === 'debugger.attach').length;
+  assert.equal(attempts, 1 + 3, 'the refused attach is retried a bounded number of times');
+});
+
+test('a tab Chrome refuses at first is attached once the other frame is gone', async (t) => {
+  const {transport, extension, targetId, outcome, detach} = await detachedTab(t, {
+    refuse: 'Cannot access a chrome-extension:// URL of different extension',
+  });
+  const run = detach();
+  // The inline menu closes: Chrome accepts the debugger again.
+  for (
+    let i = 0;
+    i < 200 &&
+    !extension.commands.some(
+      (c, n) => n > 0 && c.method === 'debugger.attach' && extension.refuseAttach,
+    );
+    i++
+  )
+    await flush();
+  extension.refuseAttach = null;
+  assert.equal(await run, true);
+  assert.equal(transport.attached.has(targetId), true);
+  assert.deepEqual(outcome.lost, []);
+  assert.deepEqual(outcome.reattached, [targetId]);
+});
+
+test('a tab that keeps detaching stops being attached again', async (t) => {
+  const {targetId, outcome, detach} = await detachedTab(t);
+  for (let i = 0; i < 5; i++) assert.equal(await detach(), true);
+  assert.equal(await detach(), false);
+  assert.equal(outcome.reattached.length, 5);
+  assert.deepEqual(outcome.lost, [[targetId, {blocked: true}]]);
+});
+
+test('the browser keeps a reconnecting tab task and names a blocked tab clearly', async () => {
+  const jev = new JevBrowser('/unused', {connection: 'existing'});
+  for (const map of [jev.automationTabs, jev.automationRuns, jev.automationWorkspaces])
+    map.set('T1', 'value');
+  jev.reconnectingTab('T1');
+  let waited = false;
+  const waiting = jev.awaitReconnects().then(() => (waited = true));
+  await flush();
+  assert.equal(waited, false, 'tool calls wait for the re-attach');
+  // The re-attached page arrives through track(), which ends the wait and
+  // finds the task still assigned.
+  jev.reconnected('T1');
+  await waiting;
+  assert.equal(jev.automationTabs.get('T1'), 'value');
+  jev.reconnectingTab('T1');
+  jev.tabLost('T1', {blocked: true});
+  await jev.awaitReconnects();
+  assert.equal(jev.automationTabs.has('T1'), false);
+  assert.throws(
+    () => jev.tab('T1'),
+    (error) =>
+      error.code === 'TAB_DEBUGGER_BLOCKED' && /another Chrome extension/.test(error.message),
+  );
+  jev.tabLost('T2', {blocked: false});
+  assert.throws(
+    () => jev.tab('T2'),
+    (error) => error.code === 'TAB_MISSING',
+  );
 });
 
 test('cancelling the Chrome infobar ends the connection and waits for an explicit reconnect', async (t) => {

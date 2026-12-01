@@ -207,7 +207,17 @@ const methods = {
         send(owner, {event: 'debugger.detach', tabId, reason: 'replaced_with_another_client'});
       await debuggerApi.detach(tabId).catch(() => {});
     }
-    await debuggerApi.attach(tabId);
+    try {
+      await debuggerApi.attach(tabId);
+    } catch (error) {
+      // After Chrome detaches this extension from a tab that stays open (for
+      // example when another extension adds a frame to it), it can still
+      // count that session as attached. detach() only ends this extension's
+      // own session, never another debugger's.
+      if (!/already attached/i.test(error.message)) throw error;
+      await debuggerApi.detach(tabId).catch(() => {});
+      await debuggerApi.attach(tabId);
+    }
     attachedBy.set(tabId, client);
     return {};
   },

@@ -67,6 +67,10 @@ const urlHash = (url) => createHash('sha256').update(url).digest('hex');
 // tool call that outlives these bounds holds Jev and the workspace's browser
 // queue, so the connection is dropped and the task waits for a reconnect.
 export const TOOL_CALL_LIMIT_MS = 120000;
+// How long a tool call waits for a tab Chrome detached to be attached again.
+const RECONNECT_WAIT_MS = 25000;
+const DEBUGGER_BLOCKED =
+  "Chrome keeps disconnecting AutoJob from this tab although the tab is still open. This usually means another Chrome extension (a password manager, autofill tool or writing assistant) adds its own frame to the page, and Chrome then removes AutoJob's access. Nothing more can be done in this tab. Stop and ask the user to turn that extension off for this site, or to choose a Chrome profile without it in AutoJob, then try again. Do not resubmit an action whose submission is uncertain.";
 export const TOOL_CANCEL_GRACE_MS = 5000;
 const UPLOAD_BUTTON =
   /upload|attach|browse|(?:add|select|choose) files?|resume|\bcv\b|lebenslauf|hochladen|anhängen|datei|yükle|dosya|document|unterlagen/i;
@@ -162,6 +166,9 @@ export class JevBrowser {
               this.forgetTab(id);
               this.persistTabs().catch(() => {});
             };
+            transport.onTargetReattached = (id) =>
+              logTab('reattached', {workspace: this.workspaceId, tab: id});
+            transport.onTargetLost = (id, info) => this.tabLost(id, info);
             transport.onWindowRemoved = (windowId) => {
               if (this.windowId === windowId) this.windowId = null;
             };
@@ -329,6 +336,7 @@ export class JevBrowser {
           };
       });
       this.tabs.set(slot.id, slot);
+      this.reconnected(slot.id);
       if (!this.automationTabs.has(slot.id) && this.automationTabs.has(slot.openerId))
         this.automationTabs.set(slot.id, this.automationTabs.get(slot.openerId));
       if (!this.automationRuns.has(slot.id) && this.automationRuns.has(slot.openerId))
@@ -342,6 +350,13 @@ export class JevBrowser {
         if (this.tabs.get(slot.id) === slot) {
           this.tabs.delete(slot.id);
           if (this.connection === 'existing' && !this.transport?.connected) return;
+          // Chrome detached the debugger from a tab that may still be open:
+          // its task and ownership stay until the re-attach ends.
+          if (!slot.closeReason && this.transport?.reattaching?.has(slot.id)) {
+            this.noteTab('detached', slot);
+            this.reconnectingTab(slot.id);
+            return;
+          }
           // A close without a reason was the user, the site or Chrome.
           this.noteTab('closed', slot, {reason: slot.closeReason ?? 'outside'});
           this.forgetTab(slot.id);
@@ -400,6 +415,59 @@ export class JevBrowser {
           spareTabs: [...this.spareTabs],
         },
       );
+  }
+  // A tab Chrome detached from the debugger: tool calls wait until it is
+  // attached again (its page then arrives through track) or given up.
+  reconnectingTab(id) {
+    this.reconnecting ??= new Map();
+    if (this.reconnecting.has(id)) return;
+    let resolve;
+    const done = new Promise((r) => (resolve = r));
+    this.reconnecting.set(id, {done, resolve});
+  }
+  reconnected(id) {
+    const waiter = this.reconnecting?.get(id);
+    if (!waiter) return;
+    this.reconnecting.delete(id);
+    waiter.resolve();
+  }
+  async awaitReconnects(signal) {
+    const pending = [
+      ...[...(this.reconnecting?.values() ?? [])].map((w) => w.done),
+      ...(this.transport?.reattaching?.values() ?? []),
+    ];
+    if (!pending.length) return;
+    let timer, onAbort;
+    await Promise.race([
+      Promise.allSettled(pending),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, RECONNECT_WAIT_MS);
+        onAbort = resolve;
+        signal?.addEventListener('abort', onAbort, {once: true});
+      }),
+    ]);
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+  // The re-attach ended without the tab: it closed, or Chrome keeps
+  // refusing the debugger on it while it stays open.
+  tabLost(id, {blocked = false} = {}) {
+    logTab('closed', {
+      workspace: this.workspaceId,
+      tab: id,
+      run: this.automationRuns.get(id),
+      key: this.automationTabs.get(id),
+      reason: blocked ? 'debugger_blocked' : 'outside',
+    });
+    if (blocked) {
+      this.blockedTabs ??= new Map();
+      this.blockedTabs.set(id, Date.now());
+      while (this.blockedTabs.size > 50)
+        this.blockedTabs.delete(this.blockedTabs.keys().next().value);
+    }
+    this.forgetTab(id);
+    this.reconnected(id);
+    this.persistTabs().catch(() => {});
   }
   forgetTab(id) {
     this.tabs.delete(id);
@@ -607,6 +675,8 @@ export class JevBrowser {
         {code: 'TAB_BACKEND_MISMATCH'},
       );
     const slot = this.tabs.get(id);
+    if ((!slot || slot.page.isClosed()) && this.blockedTabs?.has(id))
+      throw Object.assign(Error(DEBUGGER_BLOCKED), {code: 'TAB_DEBUGGER_BLOCKED'});
     if (!slot || slot.page.isClosed())
       throw Object.assign(
         Error(
@@ -1254,6 +1324,9 @@ export class JevBrowser {
     let releaseRendering;
     try {
       this.readSignal = signal;
+      this.readSignal.throwIfAborted();
+      // A tab Chrome briefly detached is attached again before the call runs.
+      await this.awaitReconnects(signal);
       this.readSignal.throwIfAborted();
       this.siteLane = state.siteLane;
       if (name === 'browser_open_page') {

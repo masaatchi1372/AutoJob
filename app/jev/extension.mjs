@@ -15,6 +15,15 @@ export const EXTENSION_PROTOCOL = 1;
 const TARGET_ID = /^[A-Fa-f0-9]{32}$/;
 const CONTROL_TIMEOUT = 15000;
 const CONNECTION_CLOSED = 'The Chrome connection closed.';
+// A tab Chrome detached from the debugger is attached again at most this
+// many times in this window; more often means something keeps removing it.
+const REATTACH_LIMIT = 5;
+const REATTACH_WINDOW = 120000;
+const REATTACH_DELAY = 500;
+// Attach attempts while Chrome refuses the debugger on an open tab.
+const REATTACH_TRIES = 15;
+const REATTACH_RETRY_DELAY = 1000;
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export const connectPageUrl = (relayUrl, extensionId = EXTENSION_ID) =>
   `chrome-extension://${extensionId}/connect.html?relay=${encodeURIComponent(relayUrl)}`;
@@ -189,6 +198,11 @@ export class JevExtensionTransport {
     this.loadedFrames = new Set();
     // Out-of-process frame sessions Playwright knows: session → parent session and target.
     this.childSessions = new Map();
+    // Tabs Chrome detached from the debugger while they may still be open:
+    // target → promise of the re-attach (true when the tab is back).
+    this.reattaching = new Map();
+    // Recent re-attach times per target, to stop a tab that keeps detaching.
+    this.reattaches = new Map();
     this.sessions = 0;
     this.pending = new Map();
     this.sequence = 0;
@@ -573,7 +587,64 @@ export class JevExtensionTransport {
     }
     const targetId = this.tabIds.get(tabId);
     if (!targetId || !this.attached.delete(targetId)) return;
+    // Chrome also detaches the debugger from a tab that stays open, for
+    // example when another extension (a password manager or writing
+    // assistant) adds its own frame to a form. Playwright still sees the page
+    // end; the tab keeps its task while it is attached again.
+    const run = this.reattach(targetId);
+    this.reattaching.set(targetId, run);
     this.detached(this.targets.get(targetId), targetId);
+  }
+  async reattach(targetId) {
+    const entry = this.targets.get(targetId),
+      now = Date.now(),
+      recent = (this.reattaches.get(targetId) ?? []).filter((at) => now - at < REATTACH_WINDOW);
+    let blocked = recent.length >= REATTACH_LIMIT,
+      error = null;
+    const known = async () =>
+      !!entry && this.targets.get(targetId) === entry && (await this.tabExists(entry.tabId));
+    // Let the detach reach Playwright, and a frame another extension is
+    // loading settle: an attach while it loads can leave a session Chrome
+    // never answers.
+    await pause(REATTACH_DELAY);
+    if (!blocked && (await known())) {
+      recent.push(Date.now());
+      this.reattaches.set(targetId, recent);
+      // While the other frame stays in the page Chrome refuses the debugger
+      // ("Cannot access a chrome-extension:// URL of different extension").
+      // Inline menus close again, so the attach is retried for a bounded time.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await this.attach(targetId);
+          this.reattaching.delete(targetId);
+          this.onTargetReattached?.(targetId);
+          return true;
+        } catch (failure) {
+          blocked = true;
+          error = failure;
+        }
+        if (
+          !this.connected ||
+          attempt >= (this.reattachTries ?? REATTACH_TRIES) ||
+          !(await known())
+        )
+          break;
+        await pause(this.reattachRetryDelay ?? REATTACH_RETRY_DELAY);
+      }
+    }
+    this.reattaching.delete(targetId);
+    // A tab that is gone, or was forgotten meanwhile, simply closed.
+    const open =
+      !!entry && this.targets.get(targetId) === entry && (await this.tabExists(entry.tabId));
+    this.forget(targetId);
+    this.reattaches.delete(targetId);
+    if (this.onTargetLost)
+      this.onTargetLost(targetId, {
+        blocked: open && blocked,
+        ...(error ? {error: String(error.message ?? error)} : {}),
+      });
+    else this.onTargetDestroyed?.(targetId);
+    return false;
   }
   tabCreated(tab) {
     // The extension reports a tab only when an owned tab opened it (a popup or
