@@ -30,5 +30,7 @@ if (universal) {
     'engine/target/release/jobloop-engine',
   ]);
   await chmod(path.join(root, 'engine/target/release/jobloop-engine'), 0o755);
-  run('lipo', ['engine/target/release/jobloop-engine', '-verify_arch', 'arm64', 'x86_64']);
+  // One architecture per check: newer Xcode lipo rejects several in one call.
+  for (const arch of ['arm64', 'x86_64'])
+    run('lipo', ['engine/target/release/jobloop-engine', '-verify_arch', arch]);
 } else run('cargo', args);

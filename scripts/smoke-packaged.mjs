@@ -209,7 +209,9 @@ try {
   );
   const packageBytes = await readFile(path.join(resources, archiveName));
   assert.ok(packageBytes.length > 10000);
-  if (platform === 'darwin') execFileSync('lipo', [engine, '-verify_arch', 'arm64', 'x86_64']);
+  // One architecture per check: newer Xcode lipo rejects several in one call.
+  if (platform === 'darwin')
+    for (const arch of ['arm64', 'x86_64']) execFileSync('lipo', [engine, '-verify_arch', arch]);
   console.log(
     'PACKAGED_SMOKE_PASS: independent working directory, bundled engine, shared setup workspace, database restart',
   );
