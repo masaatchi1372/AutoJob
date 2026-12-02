@@ -1110,3 +1110,31 @@
 .extension-bench-tip[hidden] {
   display: none;
 }
+.source-discovery {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+}
+.source-discovery-chip,
+.source-discovered {
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.source-discovery-chip[data-status='running'],
+.source-discovery-chip[data-status='queued'] {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+.source-discovery-chip[data-status='done'] {
+  border-color: var(--success);
+}
+.source-discovery-chip[data-status='failed'] {
+  border-color: var(--warning);
+  color: var(--warning);
+}

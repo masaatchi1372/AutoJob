@@ -1,4 +1,5 @@
 import {HARD_RULE_CHOICES, MAX_HARD_RULES, parseHardRules, formatHardRules} from './hard-rules.js';
+import {countryField} from './country-field.js';
 
 // Elimination rules: one row per rule (choice + condition). The rows write the
 // saved one-rule-per-line text into a hidden textarea named like any field.
@@ -78,6 +79,14 @@ export function templateFields(root, fields, values = {}, prefix = 'criteria-') 
   for (const field of fields) {
     if (field.type === 'rules') {
       root.append(rulesField(prefix + field.id, field.label, values[field.id], RULES_HINT));
+      continue;
+    }
+    if (field.countryPicker) {
+      root.append(
+        countryField(prefix + field.id, field.label, values[field.id], {
+          multiple: field.countryPicker === 'multiple',
+        }),
+      );
       continue;
     }
     const label = document.createElement('label');

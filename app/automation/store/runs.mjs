@@ -143,6 +143,9 @@ export const runMethods = {
         sourceUrl: task.sourceUrl ?? null,
         recordId: task.recordId ?? null,
         ...(task.recordIds ? {recordIds: task.recordIds} : {}),
+        ...(task.country
+          ? {country: task.country, discoveryFound: a.sourceDiscovery?.[task.country]?.found ?? []}
+          : {}),
         batchId: task.batchId ?? null,
         ...(scanState ? {scanPlan: scanState.active} : {}),
         ...(kind === 'run' && savedScan && !savedScan.complete

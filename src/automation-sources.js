@@ -15,6 +15,7 @@ import {workspaceSourceTabs} from './workspace-tabs.js';
 import {positionMenu} from './popover-menu.js';
 import {extensionBenchAvailable, extensionBenchPanel} from './extension-bench.js';
 import {sourceActivityText} from '../app/sources/activity-text.mjs';
+import {targetCountries, countryLabel} from '../app/sources/discovery.mjs';
 
 const paginationLabels = {
   auto: 'Detect automatically',
@@ -1249,6 +1250,29 @@ export function automationSourcesPanel(host, api, {refresh, notice, ask}) {
       updateNextRun(next);
       overview.append(next);
     }
+    const countries = targetCountries(data.automation.criteria);
+    if (countries.length) {
+      const chips = el('span', null, 'source-discovery');
+      chips.append(document.createTextNode(' Job boards per country: '));
+      for (const country of countries) {
+        const state = data.automation.sourceDiscovery?.[country],
+          found = state?.found?.length ?? 0,
+          label = !state
+            ? 'not searched yet'
+            : state.status === 'queued'
+              ? 'waiting for a worker'
+              : state.status === 'running'
+                ? 'finding boards…'
+                : state.status === 'failed'
+                  ? 'search failed, retries later'
+                  : `${found} found`,
+          chip = el('span', `${countryLabel(country)} · ${label}`, 'source-discovery-chip');
+        chip.dataset.status = state?.status ?? 'none';
+        if (state?.summary) chip.title = state.summary;
+        chips.append(chip);
+      }
+      overview.append(chips);
+    }
     renderProposal();
     add.setAttribute('aria-expanded', String(adding));
     if (adding) {
@@ -1311,6 +1335,16 @@ export function automationSourcesPanel(host, api, {refresh, notice, ask}) {
         );
       link.title = [source.url, readerLabels[source.extension?.kind ?? 'agent']].join('\n');
       name.append(link);
+      if (source.discoveredFor) {
+        const found = el(
+          'span',
+          'Found for ' + countryLabel(source.discoveredFor),
+          'source-discovered',
+        );
+        found.title =
+          source.discoveryNote ?? 'Added by the source discovery for this target country.';
+        name.append(found);
+      }
       main.replaceChildren(
         ...[
           name,

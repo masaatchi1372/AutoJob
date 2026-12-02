@@ -1,4 +1,5 @@
 // @ts-check
+import {DISCOVERY_OPERATION} from '../../sources/discovery.mjs';
 import {
   scanWork,
   activeSearch,
@@ -31,8 +32,8 @@ export const scanMethods = {
     const run = this.activeRun(id, runId);
     if (run.kind === 'interview' && !research)
       throw Error('Only source research is allowed during setup');
-    if (research && run.kind !== 'interview')
-      throw Error('Source research is only allowed during setup');
+    if (research && run.kind !== 'interview' && run.operation !== DISCOVERY_OPERATION)
+      throw Error('Source research is only allowed during setup and source discovery');
     run.browserSteps++;
     this.putRun(run);
   },

@@ -136,7 +136,10 @@ import {
   replayMatches,
   SCAN_SEARCH_LISTINGS,
 } from '../sources/recipe.mjs';
-import {scopedAutomationTools, collectorHidden, scoreWrites} from './tools.mjs';
+import {scopedAutomationTools, collectorHidden, scoreWrites, discoveryRun} from './tools.mjs';
+import {countryCode} from '../sources/discovery.mjs';
+// Setup and source discovery may open any public page; other tasks follow their sources.
+const researchRun = (active) => active.kind === 'interview' || discoveryRun(active);
 import {pageObservation, researchUrl, unchangedPageContent} from './page-content.mjs';
 import {automationPrompt} from './prompts.mjs';
 import {finishAutomationRun} from './finish.mjs';
@@ -526,7 +529,7 @@ export function automationWorkflow({
     jevExecution.run(args, async (onTask, args) => {
       const active = db.activeRun(id, run.id),
         a = db.get(id);
-      const research = active.kind === 'interview',
+      const research = researchRun(active),
         scope = active.taskId ?? run.id;
       const actions = {
         observe: 'browser_snapshot',
@@ -1753,6 +1756,14 @@ export function automationWorkflow({
           conversation: active.kind === 'interview',
         });
         break;
+      case 'add_discovered_source': {
+        if (!discoveryRun(active)) throw Error('Only a source discovery task adds boards');
+        const task = db.store.workspaces.tasks.get(id, active.taskId);
+        if (countryCode(args.country) !== task.country)
+          throw Error(`This task discovers boards for ${task.country} only`);
+        result = db.addDiscoveredSource(id, run.id, {...args, country: task.country});
+        break;
+      }
       case 'research_automation_source': {
         db.spendStep(id, run.id, {research: true});
         const url = researchUrl(args.url);
@@ -1850,7 +1861,7 @@ export function automationWorkflow({
         break;
       }
       case 'browser_open': {
-        const research = active.kind === 'interview';
+        const research = researchRun(active);
         db.spendStep(id, run.id, {research});
         const url = research ? researchUrl(args.url) : webUrl(args.url);
         snapshots.invalidate();
@@ -1883,7 +1894,7 @@ export function automationWorkflow({
         break;
       }
       case 'browser_read': {
-        const research = active.kind === 'interview';
+        const research = researchRun(active);
         db.spendStep(id, run.id, {research});
         const waitSeconds = Math.min(30, Math.max(0, Math.trunc(Number(args.waitSeconds) || 0)));
         if (waitSeconds) await pause(waitSeconds * 1000, undefined, {signal});
@@ -1897,7 +1908,7 @@ export function automationWorkflow({
         break;
       }
       case 'browser_inspect_form': {
-        const research = active.kind === 'interview',
+        const research = researchRun(active),
           url = await browser.currentUrl(id);
         if (research) researchUrl(url);
         else webUrl(url);
@@ -2038,7 +2049,7 @@ export function automationWorkflow({
         result = recordContactOutcome(db, id, active, args);
         break;
       case 'browser_interact': {
-        const research = active.kind === 'interview';
+        const research = researchRun(active);
         db.spendStep(id, run.id, {research});
         if (['scroll', 'reveal', 'options'].includes(args.operation)) {
           const url = await browser.currentUrl(id);

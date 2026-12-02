@@ -7,6 +7,7 @@ import {SCAN_SEARCH_LISTINGS, SCAN_SEARCH_PAGES} from '../sources/recipe.mjs';
 import {SOURCE_PAGE_INSTRUCTIONS} from '../sources/scan.mjs';
 import {COVER_LETTER_PROMPT} from './cover-letters.mjs';
 import {contactPrompt} from './contacts.mjs';
+import {DISCOVERY_OPERATION, discoveryPrompt} from '../sources/discovery.mjs';
 
 // agentDecides: the workspace lets the agent make the listing decisions (no Jev model).
 export function automationPrompt(
@@ -16,6 +17,8 @@ export function automationPrompt(
 ) {
   if (run.recordOperation === 'cover_letter') return COVER_LETTER_PROMPT;
   if (run.recordOperation === 'contacts') return contactPrompt(run);
+  if (run.operation === DISCOVERY_OPERATION)
+    return discoveryPrompt(run.country, {found: run.discoveryFound ?? []});
   if (run.collector && run.kind === 'run' && !run.recordId)
     return (
       'Read AGENTS.md and get_automation_context. ' +

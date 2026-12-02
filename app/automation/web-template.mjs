@@ -37,6 +37,11 @@ import {sourceMethods} from './web-template/sources.mjs';
 import {conversationMethods} from './web-template/conversation.mjs';
 import {siteTurn} from '../sources/site-turns.mjs';
 import {recipeNeedsTerms, searchLearning} from '../sources/recipe.mjs';
+import {
+  DISCOVERY_OPERATION,
+  DISCOVERY_CONCURRENCY,
+  countriesNeedingDiscovery,
+} from '../sources/discovery.mjs';
 // Template definitions select operations; the common queue owns dependencies,
 // worker leases and record/source exclusivity. No template-name dispatch here.
 export class WebTasks extends TaskRuns {
@@ -180,6 +185,19 @@ export class WebTasks extends TaskRuns {
           if (!run.taskId) return;
           const queue = db.store.workspaces.tasks,
             task = queue.get(id, run.taskId);
+          if (task.operation === DISCOVERY_OPERATION) {
+            queue.finish(
+              id,
+              run.taskId,
+              run.status === 'timeout' ? 'failed' : run.status,
+              run.summary,
+            );
+            db.setDiscovery(id, task.country, {
+              status: run.status === 'completed' ? 'done' : 'failed',
+              summary: run.summary,
+            });
+            return;
+          }
           if (requeueScoringRun(db, run) || requeueRecordRun(db, run)) {
           } else if (
             ['partial', 'interrupted'].includes(run.status) &&
@@ -229,6 +247,7 @@ export class WebTasks extends TaskRuns {
           const finished = record
             ? !['prepared', 'executing', 'uncertain'].includes(record.status)
             : run.kind === 'trial' ||
+              run.operation === DISCOVERY_OPERATION ||
               batchScoring(run) ||
               Boolean(run.sourceUrl && run.scan?.complete && run.scan.completion !== 'user_stop');
           // A record the user is not eligible for needs no page either; a retry
@@ -631,6 +650,8 @@ export class WebTasks extends TaskRuns {
         const nextRunAt = next.length ? Math.min(...next) : null;
         if (current.nextRunAt !== nextRunAt) this.db.put({...current, nextRunAt});
         pending.sort((x, y) => x.createdAt - y.createdAt);
+        // Discovery starts beside scans, but leaves a worker for waiting source work.
+        if (canBrowse.has(a.id)) this.dispatchDiscovery(a.id, {keepFree: pending.length ? 1 : 0});
         for (const worker of this.workers
           .list(a.id)
           .sort((x, y) =>
@@ -657,9 +678,60 @@ export class WebTasks extends TaskRuns {
             worker.id,
           ).catch(() => {});
         }
+        // Workers source tasks left idle take further discovery tasks.
+        if (canBrowse.has(a.id)) this.dispatchDiscovery(a.id);
       }
     } finally {
       this.dispatching = false;
+    }
+  }
+  // One discovery task per target country that needs boards (sources/discovery.mjs).
+  // The country's ready catalog boards are added first; the task researches more.
+  // Discovery runs beside source scans on idle workers, at most
+  // DISCOVERY_CONCURRENCY at once per workspace.
+  dispatchDiscovery(id, {keepFree = 0} = {}) {
+    const open = this.queue
+      .list(id, {states: ['pending', 'running', 'reported', 'paused'], summary: true})
+      .filter((t) => t.operation === DISCOVERY_OPERATION);
+    const due = countriesNeedingDiscovery(
+      this.db.get(id),
+      this.now(),
+      new Set(open.map((t) => t.country)),
+    );
+    for (const country of due) {
+      try {
+        if (this.db.addCatalogSources(id, country).length) this.changed(id);
+      } catch (error) {
+        this.db.message(
+          id,
+          'system',
+          `The ready job boards for ${country} could not be added: ${error.message}`,
+        );
+      }
+      open.push(
+        this.queue.enqueue(id, {
+          operation: DISCOVERY_OPERATION,
+          country,
+          capability: 'browser.observe',
+          subject: 'discovery:' + country,
+          lockKey: 'discovery:' + country,
+        }),
+      );
+      this.db.setDiscovery(id, country, {status: 'queued'});
+      this.changed(id);
+    }
+    let running = open.filter((t) => t.state !== 'pending').length;
+    const pending = open.filter((t) => t.state === 'pending'),
+      idle = this.workers
+        .list(id)
+        .filter((w) => w.enabled !== false && !this.active.has(workerKey(id, w.id)));
+    for (const worker of idle.slice(0, Math.max(0, idle.length - keepFree))) {
+      if (!pending.length || running >= DISCOVERY_CONCURRENCY) break;
+      if (this.capacityUsed >= this.concurrency) break;
+      const task = pending.shift();
+      running++;
+      this.db.setDiscovery(id, task.country, {status: 'running'});
+      void this.start(id, {kind: 'run', taskId: task.id}, worker.id).catch(() => {});
     }
   }
   async runRecords(id, itemIds) {

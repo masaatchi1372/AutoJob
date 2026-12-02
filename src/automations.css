@@ -2792,3 +2792,112 @@ button.contacts-pill:hover {
 .contacts-chat-empty p {
   margin: 0;
 }
+
+/* Country picker: chosen countries as flag chips and a searchable list,
+   shared by the setup card and onboarding. */
+.country-field {
+  position: relative;
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+.country-field-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary, #b3c1ce);
+}
+.country-field > small {
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--muted, #8e9eae);
+}
+.country-field-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid #34404c;
+  border-radius: 7px;
+  background: #1a2029;
+  cursor: text;
+}
+.country-chips {
+  display: contents;
+}
+.country-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px 3px 9px;
+  border: 1px solid var(--border-strong, #3e4a57);
+  border-radius: 999px;
+  background: var(--bg-raised, #202833);
+  color: var(--text, #e7ecf3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.country-field .country-chip-remove {
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted, #8e9eae);
+  font-size: 14px;
+  line-height: 1.2;
+}
+.country-field .country-chip-remove:hover {
+  background: var(--bg-hover, #2a3340);
+  color: var(--text, #e7ecf3);
+}
+/* The box shows the focus (focus-within); the search inside it draws none. */
+.country-field .country-field-box input,
+.country-field .country-field-box input:focus,
+.country-field .country-field-box input:focus-visible {
+  flex: 1 1 140px;
+  width: auto;
+  min-width: 120px;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  outline: none;
+  box-shadow: none;
+}
+.country-field-box:focus-within {
+  outline: 2px solid var(--accent, #4fd5c6);
+  outline-offset: 1px;
+}
+.country-results {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  z-index: 20;
+  max-height: 280px;
+  margin: 4px 0 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--border-strong, #3e4a57);
+  border-radius: 8px;
+  background: var(--bg-raised, #202833);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+}
+.country-results li {
+  padding: 7px 10px;
+  border-radius: 6px;
+  color: var(--text, #e7ecf3);
+  font-size: 13px;
+  cursor: pointer;
+}
+.country-results li[aria-selected='true'],
+.country-results li:hover {
+  background: var(--bg-hover, #2a3340);
+}
+.country-results .country-empty {
+  color: var(--text-muted, #8e9eae);
+  cursor: default;
+}
+.country-flag {
+  margin-right: 6px;
+}

@@ -41,6 +41,7 @@ import {recordMethods} from './store/records.mjs';
 import {runMethods} from './store/runs.mjs';
 import {reportableScanFailure} from '../system/scan-failure-report.mjs';
 import {reportableApplicationFailure} from '../system/application-failure-report.mjs';
+import {targetCountries, catalogSourcesFor} from '../sources/discovery.mjs';
 const integer = (value, label, min, max) => {
   if (!Number.isInteger(value) || value < min || value > max)
     throw Error(`${label}: a whole number between ${min} and ${max} is required`);
@@ -374,24 +375,17 @@ export class AutomationStore {
       }),
       profile = profilePlan(plan),
       updatedAt = this.now();
-    // The initial setup adds the template's sources for a newly saved target
-    // country itself, so they get their search terms in the same setup.
-    const country = String(plan.criteria?.country ?? '').toUpperCase();
-    if (
-      onboarding &&
-      country &&
-      country !== String(previous.criteria?.country ?? '').toUpperCase()
-    ) {
+    // The initial setup adds the template's sources for every newly saved
+    // target country itself, so they get their search terms in the same setup.
+    const before = new Set(targetCountries(previous.criteria));
+    if (onboarding) {
       const sites = new Set(plan.sources.map(siteKey));
-      for (const source of template.defaultSources ?? [])
-        if (
-          source.enabled &&
-          source.countries?.includes(country) &&
-          !sites.has(siteKey(source.url))
-        ) {
-          sites.add(siteKey(source.url));
-          plan.sources = [...plan.sources, source.url];
-        }
+      for (const country of targetCountries(plan.criteria).filter((c) => !before.has(c)))
+        for (const source of catalogSourcesFor(template.defaultSources, country))
+          if (!sites.has(siteKey(source.url)) && plan.sources.length < 20) {
+            sites.add(siteKey(source.url));
+            plan.sources = [...plan.sources, source.url];
+          }
     }
     if (onboarding) a = this.save(id, profile, {agent: true});
     else if (profileChanged(profile, base))

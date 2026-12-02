@@ -9,6 +9,8 @@ import {WorkerTerminalSurface} from './worker-terminal-surface.js';
 import {terminalAttention, trustKeys} from './agent-attention.js';
 import './onboarding.css';
 import {rulesField, RULES_HINT} from './template-fields.js';
+import {countryField} from './country-field.js';
+import {targetCountries} from '../app/sources/discovery.mjs';
 import {DEFAULT_SCORE_THRESHOLD} from '../app/scoring/thresholds.mjs';
 
 // Welcome screen of a new job search: the user installs the Chrome extension,
@@ -17,7 +19,7 @@ import {DEFAULT_SCORE_THRESHOLD} from '../app/scoring/thresholds.mjs';
 const providerOrder = ['claude', 'codex', 'opencode'];
 const RECOMMENDED_PROVIDER = 'claude';
 // The review form shows these criteria; the rest stay on the profile page.
-const reviewFields = ['preferences', 'country', 'location', 'application_facts'];
+const reviewFields = ['preferences', 'country', 'other_countries', 'location', 'application_facts'];
 const readinessIds = ['chrome', 'chrome-profile', 'chrome-extension', 'jev', 'failed'];
 // Connected while the CV is read, so the search can start right after the review.
 const chromeIds = ['chrome', 'chrome-profile', 'chrome-extension', 'failed'];
@@ -516,7 +518,7 @@ export function onboardingScreen(api, {getCatalog, created, finish, chat, cancel
     };
     form.oninput = (event) => {
       reviewDirty = true;
-      if (event.target.name === 'country') renderSources(form);
+      if (['country', 'other_countries'].includes(event.target.name)) renderSources(form);
     };
     return [
       el('h1', 'Review your profile'),
@@ -734,6 +736,14 @@ export function onboardingScreen(api, {getCatalog, created, finish, chat, cancel
     for (const key of reviewFields) {
       const field = fields.get(key);
       if (!field) continue;
+      if (field.countryPicker) {
+        profile.append(
+          countryField(key, field.label, a.criteria[key], {
+            multiple: field.countryPicker === 'multiple',
+          }),
+        );
+        continue;
+      }
       profile.append(
         text(key, field.label, a.criteria[key], {
           placeholder: field.question,
@@ -808,11 +818,15 @@ export function onboardingScreen(api, {getCatalog, created, finish, chat, cancel
     renderSources(form);
     renderReadiness();
   }
-  // Saved sources, the template boards for the country typed on the form, and
+  // Saved sources, the template boards for the countries picked on the form, and
   // the remote work boards for the user to tick.
   function renderSources(form) {
     const list = form.querySelector('.onboarding-checks'),
-      country = (form.elements.country?.value ?? '').trim().toUpperCase(),
+      countries = targetCountries({
+        country: form.elements.country?.value,
+        other_countries: form.elements.other_countries?.value,
+      }),
+      serves = (choice) => choice.countries.some((c) => countries.includes(c)),
       previous = new Map(
         [...list.querySelectorAll('input')].map((input) => [input.value, input.checked]),
       );
@@ -833,10 +847,9 @@ export function onboardingScreen(api, {getCatalog, created, finish, chat, cancel
       row(source.url, source.name, new URL(source.url).hostname, source.enabled);
     for (const group of data.sourceCatalog ?? [])
       for (const choice of group.choices)
-        if (country && choice.countries.includes(country) && choice.enabled !== false)
+        if (serves(choice) && choice.enabled !== false)
           row(choice.url, choice.name, 'Suggested · ' + choice.label, true);
-        else if (country && choice.countries.includes(country))
-          row(choice.url, choice.name, 'Optional · ' + choice.label, false);
+        else if (serves(choice)) row(choice.url, choice.name, 'Optional · ' + choice.label, false);
         else if (choice.remote) row(choice.url, choice.name, 'Optional · ' + choice.label, false);
   }
   const openChecks = () =>
@@ -1035,7 +1048,6 @@ export function onboardingScreen(api, {getCatalog, created, finish, chat, cancel
     if (f.experience) criteria.experience = f.experience.value.trim();
     if (f.hard_rules) criteria.hard_rules = f.hard_rules.value.trim();
     criteria.score_threshold = f.score_threshold.value.trim();
-    if (criteria.country) criteria.country = criteria.country.toUpperCase();
     delete criteria.save_score_threshold;
     await api.automationProfileSave(
       owner,

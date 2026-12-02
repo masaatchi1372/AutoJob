@@ -6,6 +6,7 @@ import {withAgentDefaults} from '../agents/settings.mjs';
 import {templateContract} from './contract.mjs';
 import {normalizeHardRules} from '../../src/hard-rules.js';
 import {PROFILE_SECTION_IDS} from './profile-sections.mjs';
+import {parseCountries, formatCountries} from '../sources/discovery.mjs';
 export const automationTemplates = [jobSearchTemplate, ...exampleTemplates];
 export function automationTemplate(id) {
   const template = automationTemplates.find((t) => t.id === id);
@@ -36,9 +37,10 @@ export function normalizeSourceUrls(sources) {
   return [...new Set(sources.map(webUrl))];
 }
 export function planInput(template, input, previous = {}) {
-  const criteria = input.criteria ?? previous.criteria ?? {};
-  if (!criteria || typeof criteria !== 'object' || Array.isArray(criteria))
-    throw Error('Invalid criteria');
+  const given = input.criteria ?? previous.criteria ?? {};
+  if (!given || typeof given !== 'object' || Array.isArray(given)) throw Error('Invalid criteria');
+  // A copy: country pickers write their normalized value back.
+  const criteria = {...given};
   const allowed = new Set(template.fields.map((f) => f.id));
   for (const key of Object.keys(criteria))
     if (!allowed.has(key))
@@ -65,6 +67,14 @@ export function planInput(template, input, previous = {}) {
     )
       throw Error(f.label + ': a valid date is required');
     if (f.type === 'url') webUrl(value);
+    // A country picker accepts names or codes; the saved value is the codes.
+    // An unchanged value saved before this rule is left as it is.
+    if (f.countryPicker && value !== previous.criteria?.[f.id]) {
+      const codes = parseCountries(value, f.label);
+      if (f.countryPicker === 'single' && codes.length > 1)
+        throw Error(`${f.label}: one country; put the others in the further target countries.`);
+      criteria[f.id] = formatCountries(codes);
+    }
     // A value recipes write into search addresses must be one plain value: a
     // note such as "Berlin (residence); remote worldwide" made every search
     // that took it return nothing (2026-10-20). A value saved before this rule

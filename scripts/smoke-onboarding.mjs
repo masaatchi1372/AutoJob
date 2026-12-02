@@ -288,12 +288,37 @@ try {
     await form.locator('.onboarding-checks').getByText('StepStone', {exact: true}).isVisible(),
     'Boards for the CV country are suggested',
   );
+  // Countries are picked by name from a list with flags; the form keeps their codes.
+  const pickCountry = async (name, text) => {
+    const search = form.locator(`.country-field:has([name=${name}]) input[role=combobox]`);
+    await search.fill(text);
+    await search.press('Enter');
+  };
+  assert.ok(
+    await form.locator('.country-chip', {hasText: 'Germany'}).isVisible(),
+    'The CV country shows as a name',
+  );
   // Boards the profile country already added stay listed; the new country's boards join.
-  await form.locator('[name=country]').fill('DK');
+  await pickCountry('country', 'Denm');
+  assert.equal(await form.locator('[name=country]').inputValue(), 'DK');
   assert.ok(
     await form.locator('.onboarding-checks').getByText('Jobindex', {exact: true}).isVisible(),
   );
-  await form.locator('[name=country]').fill('DE');
+  await pickCountry('country', 'germany');
+  assert.equal(await form.locator('[name=country]').inputValue(), 'DE');
+  // Further countries join the search, each with its boards.
+  await form.locator('.country-field:has([name=other_countries]) input[role=combobox]').fill('sp');
+  await page.screenshot({path: path.join(data, '3-review-country-list.png')});
+  await pickCountry('other_countries', 'Swe');
+  await page.screenshot({path: path.join(data, '3-review-countries.png')});
+  assert.equal(await form.locator('[name=other_countries]').inputValue(), 'SE');
+  assert.ok(
+    await form
+      .locator('.onboarding-checks')
+      .getByText('Indeed (Sweden)', {exact: true})
+      .isVisible(),
+    'Boards for a further country are suggested',
+  );
   await form
     .locator('[name=application_facts]')
     .fill('Salary expectation 80,000 EUR, EU work permit');
@@ -309,6 +334,7 @@ try {
   const a = (await page.evaluate((id) => window.jobloop.workspaceSnapshot(id), id)).automation;
   assert.equal(a.title, 'Deniz Yilmaz');
   assert.equal(a.criteria.application_facts, 'Salary expectation 80,000 EUR, EU work permit');
+  assert.equal(a.criteria.other_countries, 'SE');
   assert.equal(a.reviewedRevision, a.revision, 'The profile is saved and reviewed');
   assert.equal(a.status, 'enabled', 'The first search starts');
   assert.ok(

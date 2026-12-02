@@ -28,6 +28,11 @@ import {
   sourceSearchRecipe,
 } from '../../sources/source-search.mjs';
 import {json, finishedSourceRun, runSource} from './rows.mjs';
+import {
+  targetCountries,
+  catalogSourcesFor,
+  DISCOVERY_PER_COUNTRY,
+} from '../../sources/discovery.mjs';
 import {sourceActivity} from '../../sources/source-activity.mjs';
 import {siteTurn} from '../../sources/site-turns.mjs';
 // Only a different search method changes a recipe; notes, the pagination
@@ -204,8 +209,13 @@ export const sourceMethods = {
   // others.
   sourceCatalog(id, a = this.get(id)) {
     const added = new Set(a.sources.map(siteKey)),
-      country = String(a.criteria?.country ?? '').toUpperCase(),
-      rank = (s) => (s.countries?.includes(country) ? 0 : !s.countries?.length || s.remote ? 1 : 2),
+      countries = targetCountries(a.criteria),
+      rank = (s) =>
+        s.countries?.some((c) => countries.includes(c))
+          ? 0
+          : !s.countries?.length || s.remote
+            ? 1
+            : 2,
       groups = new Map();
     const sources = (this.template(a.templateId).defaultSources ?? [])
       .filter((s) => !added.has(siteKey(s.url)))
@@ -392,6 +402,77 @@ export const sourceMethods = {
       const next = this.saveSources(id, [...a.sources, url]);
       return this.put({...next, sourceSettings: {...next.sourceSettings, [url]: settings}});
     });
+  },
+  // Discovery status per target country (sources/discovery.mjs).
+  setDiscovery(id, country, patch) {
+    const a = this.get(id),
+      previous = a.sourceDiscovery?.[country] ?? {};
+    return this.put({
+      ...a,
+      sourceDiscovery: {
+        ...a.sourceDiscovery,
+        [country]: {...previous, ...patch, at: patch.at ?? this.now()},
+      },
+    });
+  },
+  // The template's ready sources for a country, added when their site is not
+  // in the workspace yet. Returns the added addresses.
+  addCatalogSources(id, country) {
+    const added = [];
+    for (const source of catalogSourcesFor(
+      this.template(this.get(id).templateId).defaultSources,
+      country,
+    )) {
+      const a = this.get(id);
+      if (a.sources.length >= 20) break;
+      if (a.sources.map(siteKey).includes(siteKey(source.url))) continue;
+      this.addSource(id, {url: source.url});
+      added.push(source.url);
+    }
+    return added;
+  },
+  // A board a discovery task verified: added at once, tagged with its
+  // country. It has no recipe, so its first round is a trial.
+  addDiscoveredSource(id, runId, {url, name = undefined, country, reason = ''}) {
+    const a = this.get(id),
+      address = webUrl(url),
+      code = String(country ?? '').toUpperCase();
+    if (!targetCountries(a.criteria).includes(code))
+      throw Error(
+        `${code || 'The country'} is not a target country of this workspace: ${targetCountries(a.criteria).join(', ') || 'none'}`,
+      );
+    const site = siteKey(address),
+      existing = a.sources.find((source) => siteKey(source) === site);
+    if (existing) return {added: false, url: existing, message: 'This site is already a source.'};
+    const found = a.sourceDiscovery?.[code]?.found ?? [];
+    if (found.length >= DISCOVERY_PER_COUNTRY)
+      throw Error(
+        `At most ${DISCOVERY_PER_COUNTRY} boards are added per country. Finish the task.`,
+      );
+    if (a.sources.length >= 20)
+      throw Error('The workspace has 20 sources, the most it can hold. Finish the task.');
+    this.addSource(id, {url: address, ...(name ? {name} : {})});
+    const next = this.get(id),
+      note = String(reason).trim().slice(0, 300);
+    this.put({
+      ...next,
+      sourceSettings: {
+        ...next.sourceSettings,
+        [address]: {
+          ...next.sourceSettings[address],
+          discoveredFor: code,
+          ...(note ? {discoveryNote: note} : {}),
+          discoveryRunId: runId,
+        },
+      },
+    });
+    this.setDiscovery(id, code, {found: [...found, address]});
+    return {
+      added: true,
+      url: address,
+      message:
+        'Added. Its first round is a trial that learns the search; scans follow once it passes.',
+    };
   },
   removeSource(id, url) {
     const a = this.get(id);

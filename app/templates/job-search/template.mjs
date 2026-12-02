@@ -55,10 +55,22 @@ export const jobSearchTemplate = {
       id: 'country',
       section: 'search',
       label: 'Target country',
-      question:
-        'Which country should listings be searched in? Two-letter country code (e.g. DE, GB, US)',
+      question: 'Which country should listings mainly be searched in? (e.g. Germany)',
       required: false,
       type: 'text',
+      // A country picker; saved as the ISO code recipes fill into {country}.
+      countryPicker: 'single',
+    },
+    {
+      id: 'other_countries',
+      section: 'search',
+      label: 'Further target countries',
+      question:
+        'Which other countries should listings be searched in? (e.g. Sweden, Spain) The app finds job boards for every target country.',
+      required: false,
+      type: 'text',
+      // A country picker; saved as ISO codes separated by commas.
+      countryPicker: 'multiple',
     },
     {
       id: 'location',
@@ -123,7 +135,7 @@ The user uploaded their CV on the welcome screen. They review your result on a f
 2. Call save_automation_plan once for the profile. Keep the saved sources, instructions and facts. When userNotes or the CV accept fully remote work, add the remote sources of template.defaultSources with addSources. Set title to the candidate's full name, goal to one sentence naming the roles and places to search, and these criteria keys:
    - preferences: target roles, places and work modes from userNotes; otherwise from the CV's recent titles and seniority.
    - experience: years of experience, main skills, languages with levels, education.
-   - country (ISO code) and location: from userNotes; otherwise from the CV address when it shows them.
+   - country (ISO code) and location: from userNotes; otherwise from the CV address when it shows them. other_countries: further target countries from userNotes as ISO codes separated by commas (for example "SE, ES"); the app adds job boards for each of them and researches more by itself.
    - application_facts: phone, email, LinkedIn and language levels from the CV, plus facts userNotes state such as notice period, earliest start or salary expectation.
    - ranking: your scoring proposal, weights adding up to 100, following userNotes.
    - hard_rules: your elimination rules proposal (Scoring step 4 format): the target places and work modes, work permit, required languages and a salary floor that userNotes or the CV show.
@@ -135,7 +147,7 @@ The user uploaded their CV on the welcome screen. They review your result on a f
   assessmentHints:
     'Listings are jobs. An unrelated listing is a different profession, judged by its actual responsibilities and professional field. A title naming another specialization is unrelated even when it shares a generic word such as engineer, developer or architect. Salary is a soft preference unless the user makes it mandatory; an omitted salary is not a mismatch. A qualification missing from the CV is unknown, not lacking. Possible home office or hybrid is not full remote. A site salary estimate is not the employer offer.',
   guidance: `## Setup
-1. Ask for the CV and explain the "Add document" control. Ask for target roles, countries and work modes. Save the main target country as its ISO 3166 alpha-2 code in criteria.country (for example "GB"), or leave it empty for a worldwide remote search, and the main search place in criteria.location as job sites spell it (for example "London, United Kingdom"); recipes fill {country} and {location} with them.
+1. Ask for the CV and explain the "Add document" control. Ask for target roles, countries and work modes. Save the main target country as its ISO 3166 alpha-2 code in criteria.country (for example "GB") and further target countries in criteria.other_countries (for example "SE, ES"), or leave it empty for a worldwide remote search, and the main search place in criteria.location as job sites spell it (for example "London, United Kingdom"); recipes fill {country} and {location} with them.
 2. Build the criteria.ranking proposal from technical skills, experience, role fit and work preferences, with weights that add up to 100. Propose criteria.hard_rules yourself from the CV and the user's answers (places and work modes, work permit, languages, salary floor) and ask only about a rule you cannot derive.
 
 ## Assessing listings
@@ -150,7 +162,7 @@ The user uploaded their CV on the welcome screen. They review your result on a f
 - Every cover letter field, also an optional one, is filled with a letter from the cover letter agent: call request_cover_letter instead of writing one. The approval names the file to upload.
 
 ## Source discovery
-- template.defaultSources lists the starting sources. Sources without countries or remote are already in the workspace. Sources with countries serve only those countries (ISO codes): propose the ones matching criteria.country and the user's other target countries with save_automation_plan addSources; the existing sources stay. Sources with remote serve remote work (with countries: those countries or remote work): propose them only when the user accepts fully remote work, or for their countries. Adding one keeps its saved recipe and instructions. A national board the user names that is not listed is added by its address; its recipe is learned in the trial.
+- template.defaultSources lists the starting sources. Sources without countries or remote are already in the workspace. Sources with countries serve only those countries (ISO codes): propose the ones matching criteria.country and criteria.other_countries with save_automation_plan addSources; the existing sources stay. Sources with remote serve remote work (with countries: those countries or remote work): propose them only when the user accepts fully remote work, or for their countries. Adding one keeps its saved recipe and instructions. A national board the user names that is not listed is added by its address; its recipe is learned in the trial. Once the workspace runs, the app starts a discovery task for every target country that researches and adds further national boards by itself, so you need not research boards for every country here.
 - Then read get_automation_context section profile. sourceSearch lists the sources whose site extension knows the search: notes say what {query} takes, filters lists the values each filter accepts, terms and current show the present choice. Set them with save_automation_plan sourceSearches: up to 10 terms from the target roles in the form the notes ask for (exact job titles, or a category name where {query} is a category), and only the filter values the criteria decide, such as work mode or seniority. Leave other filters unset. When the profile accepts work setups that differ in place and work mode (hybrid in one city and remote anywhere in the country), the main search takes one and setups take the others, each with its label, location and filters (for example the country as location with the remote filter); every term runs in every setup, at most 10 searches. Otherwise send no setups. Skip a source when its current choice already fits. Every source listed in sourceSearch needs terms: without them its scans wait, because {query} would hold the source scope sentence.
 - When the target roles or work preferences change later, update the affected sourceSearches in the same save_automation_plan call.
 `,
